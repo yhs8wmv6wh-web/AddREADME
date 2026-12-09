@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { BodyLog, Settings } from '../types'
 import { saveBodyLog } from '../db'
-import { addDays, formatShort, fromISO, today } from '../lib/date'
+import { addDays, formatShort, fromISO, today, weekday } from '../lib/date'
 import type { Targets } from '../lib/calc'
 import { fmtNum } from '../lib/nutrients'
 import { NumberField, btnPrimary, card, input, label } from './ui'
@@ -79,6 +79,7 @@ export function ProgressView({ settings, logs, targets, weightKg, onChanged }: P
       </section>
 
       <Chart title="Gewicht" unit="kg" points={weights} goal={settings.goalWeightKg} />
+      <WeeklyWeight points={weights} />
       <Chart title="Körperfett" unit="%" points={fats} />
 
 
@@ -116,6 +117,56 @@ function Stat({ title, value }: { title: string; value: string }) {
 }
 
 /** Einfache Linie über die Zeit; x-Achse nach echtem Datum skaliert. */
+/** Wochenmittel (Mo–So) aller Gewichtsmessungen, neueste Woche zuerst. */
+function WeeklyWeight({ points }: { points: { date: string; v: number }[] }) {
+  const byWeek = new Map<string, number[]>()
+  for (const p of points) {
+    const monday = addDays(p.date, 1 - weekday(p.date))
+    byWeek.set(monday, [...(byWeek.get(monday) ?? []), p.v])
+  }
+  const weeks = [...byWeek.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([monday, vals]) => ({ monday, avg: vals.reduce((a, b) => a + b, 0) / vals.length, n: vals.length }))
+
+  if (weeks.length === 0) return null
+
+  return (
+    <>
+      {/* Ohne Ziellinie: sonst wird der Wochentrend flachgedrückt. */}
+      <Chart title="Wochenmittel Gewicht" unit="kg" points={weeks.map((w) => ({ date: w.monday, v: w.avg }))} />
+      <section className={card}>
+        <h3 className={`${label} px-4 pt-3 pb-2`}>Wochenmittel</h3>
+        <ul className="divide-y divide-neutral-200 dark:divide-neutral-800 border-t border-neutral-200 dark:border-neutral-800">
+          {[...weeks].reverse().map((w, i, arr) => {
+            const prev = arr[i + 1]
+            const diff = prev ? w.avg - prev.avg : undefined
+            return (
+              <li key={w.monday} className="flex items-center justify-between gap-3 px-4 py-2 text-sm tabular-nums">
+                <span>
+                  {formatShort(w.monday)}–{formatShort(addDays(w.monday, 6))}
+                  <span className="ml-2 text-xs text-neutral-500">
+                    {w.n} {w.n === 1 ? 'Messung' : 'Messungen'}
+                  </span>
+                </span>
+                <span className="flex items-baseline gap-3">
+                  {diff !== undefined && (
+                    <span className={`text-xs ${diff <= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                      {diff > 0 ? '+' : diff < 0 ? '−' : '±'}
+                      {fmtNum(Math.abs(diff), 1)} kg
+                    </span>
+                  )}
+                  <span className="font-semibold">{fmtNum(w.avg, 1)} kg</span>
+                </span>
+              </li>
+            )
+          })}
+        </ul>
+        <p className="px-4 py-2 text-xs text-neutral-500">Durchschnitt aller Messungen von Montag bis Sonntag, Veränderung zur Vorwoche.</p>
+      </section>
+    </>
+  )
+}
+
 function Chart({ title, unit, points, goal }: { title: string; unit: string; points: { date: string; v: number }[]; goal?: number }) {
   if (points.length < 2) {
     return (
